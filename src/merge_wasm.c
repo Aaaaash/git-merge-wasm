@@ -53,6 +53,7 @@ typedef struct {
  * favor:     0=none(default) 1=ours 2=theirs 3=union
  * level:     <0 = Git merge-file default (XDL_MERGE_ZEALOUS_ALNUM)
  * marker_size: <=0 = Git default (7)
+ * ws_flags:  bitmask of XDF_WHITESPACE_FLAGS (all=2, change=4, at-eol=8, cr-at-eol=16)
  */
 
 __attribute__((export_name("gm_alloc")))
@@ -104,7 +105,7 @@ gm_result_t *gm_merge(int32_t base_ptr, int32_t base_len,
 		      int32_t algorithm, int32_t style, int32_t favor,
 		      int32_t marker_size, int32_t level,
 		      int32_t ancestor_label, int32_t ours_label,
-		      int32_t theirs_label)
+		      int32_t theirs_label, int32_t ws_flags)
 {
 	gm_result_t *out = xmalloc(sizeof(*out));
 	memset(out, 0, sizeof(*out));
@@ -141,6 +142,9 @@ gm_result_t *gm_merge(int32_t base_ptr, int32_t base_len,
 		xmp.xpp.flags = 0; /* myers */
 		break;
 	}
+
+	if (ws_flags)
+		xmp.xpp.flags |= ((unsigned long)ws_flags) & (unsigned long)XDF_WHITESPACE_FLAGS;
 
 	xmp.level = (level < 0) ? XDL_MERGE_ZEALOUS_ALNUM : level;
 	xmp.style = style;

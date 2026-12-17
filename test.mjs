@@ -286,6 +286,11 @@ test('invalid option names and non-integer codes fail with a useful error', () =
       });
     }
   }
+  for (const value of ['unknown', 'constructor', ['toString'], 123, {}]) {
+    assert.throws(() => mergeDetailed(...conflict, { ignoreWhitespace: value }), {
+      name: 'TypeError', message: /Unknown ignoreWhitespace/,
+    });
+  }
 });
 
 test('a label conversion error after partial allocation leaves the API usable', () => {
@@ -360,7 +365,7 @@ test('repeated calls and large real three-way merges remain stable without leaki
     mem.set(baseBuf, p0);
     mem.set(oursBuf, p1);
     mem.set(theirsBuf, p2);
-    const res = exp.gm_merge(p0, baseBuf.length, p1, oursBuf.length, p2, theirsBuf.length, 0, 0, 0, 0, -1, 0, 0, 0);
+    const res = exp.gm_merge(p0, baseBuf.length, p1, oursBuf.length, p2, theirsBuf.length, 0, 0, 0, 0, -1, 0, 0, 0, 0);
     const status = new DataView(exp.memory.buffer).getInt32(res + 12, true);
     exp.gm_free_result(res);
     exp.gm_free(p0);
@@ -729,6 +734,115 @@ test('more than 127 conflicts reports exact count in API and caps CLI exit code 
   assert.equal(cliRes.stdout, r.text);
 });
 
+test('ignoreWhitespace supports all, change, at-eol, cr-at-eol, combinations and matches git merge -X', () => {
+  // 1. all / true: ignores adding/removing spaces anywhere in a line
+  const wsAllBase = 'fn(a,b)\nkeep\n';
+  const wsAllOurs = 'fn( a , b )\nkeep\n';
+  const wsAllTheirs = 'fn(a,b)\nKEEP\n';
+  assert.equal(mergeDetailed(wsAllOurs, wsAllTheirs, wsAllBase).clean, false);
+  for (const ignoreWhitespace of ['all', true]) {
+    // Under ignore-all-space, ours has 0 non-whitespace hunks vs base, so Git takes theirs cleanly
+    assert.deepEqual(mergeDetailed(wsAllOurs, wsAllTheirs, wsAllBase, { ignoreWhitespace }), {
+      text: 'fn(a,b)\nKEEP\n', conflicts: 0, clean: true,
+    });
+  }
+  // When ours also has a real edit elsewhere (entering xdl_do_merge), ours's whitespace formatting is kept
+  const wsAllBothBase = 'top\nmid\nfn(a,b)\nkeep\n';
+  const wsAllBothOurs = 'TOP\nmid\nfn( a , b )\nkeep\n';
+  const wsAllBothTheirs = 'top\nmid\nfn(a,b)\nKEEP\n';
+  assert.equal(mergeDetailed(wsAllBothOurs, wsAllBothTheirs, wsAllBothBase).conflicts, 1);
+  assert.deepEqual(mergeDetailed(wsAllBothOurs, wsAllBothTheirs, wsAllBothBase, { ignoreWhitespace: 'all' }), {
+    text: 'TOP\nmid\nfn( a , b )\nKEEP\n', conflicts: 0, clean: true,
+  });
+
+  // false / null / none / empty string / empty array preserve exact whitespace comparison
+  for (const ignoreWhitespace of [false, null, 'none', '', []]) {
+    assert.equal(mergeDetailed(wsAllOurs, wsAllTheirs, wsAllBase, { ignoreWhitespace }).conflicts, 1);
+  }
+
+  // 2. change: ignores amount of existing whitespace, but not inserting whitespace where none existed
+  const wsChangeBase = 'top\nmid\nx = a + b\nkeep\n';
+  const wsChangeOurs = 'TOP\nmid\nx  =\ta  +  b\nkeep\n';
+  const wsChangeTheirs = 'top\nmid\nx = a + b\nKEEP\n';
+  assert.equal(mergeDetailed(wsChangeOurs, wsChangeTheirs, wsChangeBase).conflicts, 1);
+  assert.deepEqual(mergeDetailed(wsChangeOurs, wsChangeTheirs, wsChangeBase, { ignoreWhitespace: 'change' }), {
+    text: 'TOP\nmid\nx  =\ta  +  b\nKEEP\n', conflicts: 0, clean: true,
+  });
+  // Inserting whitespace where none existed still conflicts under 'change' (unlike 'all')
+  assert.equal(mergeDetailed(wsAllOurs, wsAllTheirs, wsAllBase, { ignoreWhitespace: 'change' }).conflicts, 1);
+
+  // 3. at-eol: ignores trailing spaces before LF, but not interior changes
+  const wsEolBase = 'top\nmid\nhello\nkeep\n';
+  const wsEolOurs = 'TOP\nmid\nhello   \t\nkeep\n';
+  const wsEolTheirs = 'top\nmid\nhello\nKEEP\n';
+  assert.equal(mergeDetailed(wsEolOurs, wsEolTheirs, wsEolBase).conflicts, 1);
+  assert.deepEqual(mergeDetailed(wsEolOurs, wsEolTheirs, wsEolBase, { ignoreWhitespace: 'at-eol' }), {
+    text: 'TOP\nmid\nhello   \t\nKEEP\n', conflicts: 0, clean: true,
+  });
+  assert.equal(mergeDetailed(wsChangeOurs, wsChangeTheirs, wsChangeBase, { ignoreWhitespace: 'at-eol' }).conflicts, 1);
+
+  // 4. cr-at-eol: ignores CR before LF so CRLF reformatting merges cleanly with LF edits
+  const wsCrBase = 'top\nmid\nline1\nline2\nline3\n';
+  const wsCrOurs = 'TOP\r\nmid\r\nline1\r\nline2\r\nline3\r\n';
+  const wsCrTheirs = 'top\nmid\nline1\nLINE2\nline3\n';
+  assert.equal(mergeDetailed(wsCrOurs, wsCrTheirs, wsCrBase).conflicts, 1);
+  assert.deepEqual(mergeDetailed(wsCrOurs, wsCrTheirs, wsCrBase, { ignoreWhitespace: 'cr-at-eol' }), {
+    text: 'TOP\r\nmid\r\nline1\r\nLINE2\nline3\r\n', conflicts: 0, clean: true,
+  });
+
+  // 5. Combinations (comma-separated string and array): change + cr-at-eol
+  const comboBase = 'top\nmid\na b\nkeep\n';
+  const comboOurs = 'TOP\r\nmid\r\na   b\r\nkeep\r\n';
+  const comboTheirs = 'top\nmid\na b\nKEEP\n';
+  assert.equal(mergeDetailed(comboOurs, comboTheirs, comboBase, { ignoreWhitespace: 'cr-at-eol' }).conflicts, 1);
+  for (const ignoreWhitespace of ['change,cr-at-eol', 'change cr-at-eol', ['change', 'cr-at-eol']]) {
+    assert.deepEqual(mergeDetailed(comboOurs, comboTheirs, comboBase, { ignoreWhitespace }), {
+      text: 'TOP\r\nmid\r\na   b\r\nKEEP\n', conflicts: 0, clean: true,
+    });
+  }
+
+  // 6. Parity check against real `git merge -Xignore-*` in an isolated repo
+  const gitMergeWithX = (oursText, theirsText, baseText, xFlags) => {
+    const repo = mkdtempSync(join(dir, 'ws-repo-'));
+    const run = (...a) => {
+      const r = spawnSync('git', a, { cwd: repo, env: cleanEnv, encoding: 'utf8' });
+      if (r.error) throw r.error;
+      return r;
+    };
+    run('init', '-b', 'main');
+    run('config', 'user.name', 'Test');
+    run('config', 'user.email', 'test@example.com');
+    run('config', 'core.autocrlf', 'false');
+    writeFileSync(join(repo, 'f.txt'), baseText);
+    run('add', 'f.txt');
+    run('commit', '-m', 'base');
+    run('checkout', '-b', 'theirs');
+    writeFileSync(join(repo, 'f.txt'), theirsText);
+    run('add', 'f.txt');
+    run('commit', '-m', 'theirs');
+    run('checkout', 'main');
+    writeFileSync(join(repo, 'f.txt'), oursText);
+    run('add', 'f.txt');
+    run('commit', '-m', 'ours');
+    const m = run('merge', '--no-edit', ...xFlags.map((x) => `-X${x}`), 'theirs');
+    return { clean: m.status === 0, text: readFileSync(join(repo, 'f.txt'), 'utf8') };
+  };
+
+  for (const [oursText, theirsText, baseText, wasmWs, gitX] of [
+    [wsAllOurs, wsAllTheirs, wsAllBase, 'all', ['ignore-all-space']],
+    [wsAllBothOurs, wsAllBothTheirs, wsAllBothBase, 'all', ['ignore-all-space']],
+    [wsChangeOurs, wsChangeTheirs, wsChangeBase, 'change', ['ignore-space-change']],
+    [wsEolOurs, wsEolTheirs, wsEolBase, 'at-eol', ['ignore-space-at-eol']],
+    [wsCrOurs, wsCrTheirs, wsCrBase, 'cr-at-eol', ['ignore-cr-at-eol']],
+    [comboOurs, comboTheirs, comboBase, ['change', 'cr-at-eol'], ['ignore-space-change', 'ignore-cr-at-eol']],
+  ]) {
+    const g = gitMergeWithX(oursText, theirsText, baseText, gitX);
+    const w = mergeDetailed(oursText, theirsText, baseText, { ignoreWhitespace: wasmWs });
+    assert.equal(w.clean, g.clean, `clean mismatch for ${wasmWs}`);
+    assert.equal(w.text, g.text, `text mismatch for ${wasmWs}`);
+  }
+});
+
 test('the raw Wasm module has zero imports and instantiates independently', async () => {
   const bytes = readFileSync(new URL('./git-merge.wasm', import.meta.url));
   const { module, instance } = await WebAssembly.instantiate(bytes, {});
@@ -761,7 +875,8 @@ test('CLI help lists the file order and every option', () => {
     assert.equal(status, 0);
     assert.equal(stderr, '');
     for (const part of ['<ours> <theirs> <base>', '--algorithm', '--style', '--favor', '--level',
-      '--marker-size', '--label-ours', '--label-theirs', '--label-base', '--version', '--help', '[--]']) {
+      '--ignore-whitespace', '--marker-size', '--label-ours', '--label-theirs', '--label-base',
+      '--version', '--help', '[--]']) {
       assert.ok(stdout.includes(part), part);
     }
   }
@@ -791,6 +906,14 @@ test('CLI honors --level and end-of-options for paths starting with a dash', () 
   assert.equal(clean.status, 0);
   assert.equal(clean.stdout, 'right\n');
   assert.equal(clean.stderr.trim(), '[conflicts: 0]');
+
+  writeFileSync(join(dir, 'ws-base'), 'top\nmid\na b\nkeep\n');
+  writeFileSync(join(dir, 'ws-ours'), 'TOP\r\nmid\r\na   b\r\nkeep\r\n');
+  writeFileSync(join(dir, 'ws-theirs'), 'top\nmid\na b\nKEEP\n');
+  const wsCli = runCli('--ignore-whitespace=change,cr-at-eol', 'ws-ours', 'ws-theirs', 'ws-base');
+  assert.equal(wsCli.status, 0);
+  assert.equal(wsCli.stdout, 'TOP\r\nmid\r\na   b\r\nKEEP\n');
+  assert.equal(wsCli.stderr.trim(), '[conflicts: 0]');
 });
 
 test('CLI reports usage, option and file errors without a stack trace', () => {
@@ -799,6 +922,7 @@ test('CLI reports usage, option and file errors without a stack trace', () => {
     [['--unknown', ...paths], /Unknown option.*--unknown/],
     [['-x', ...paths], /Unknown option.*-x/],
     [['--level=bad', ...paths], /Unknown level/],
+    [['--ignore-whitespace=bad', ...paths], /Unknown ignoreWhitespace/],
     [['missing.txt', 'theirs', 'base'], /missing\.txt/],
   ]) {
     const { status, stdout, stderr } = runCli(...args);

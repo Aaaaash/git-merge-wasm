@@ -29,6 +29,13 @@ const ALGORITHMS = { myers: 0, minimal: 1, patience: 2, histogram: 3 };
 const STYLES = { merge: 0, diff3: 1, zdiff3: 2 };
 const FAVORS = { none: 0, ours: 1, theirs: 2, union: 3 };
 const LEVELS = { minimal: 0, eager: 1, zealous: 2, 'zealous-alnum': 3 };
+const WHITESPACE_FLAGS = {
+  none: 0,
+  all: 1 << 1,         // XDF_IGNORE_WHITESPACE
+  change: 1 << 2,      // XDF_IGNORE_WHITESPACE_CHANGE
+  'at-eol': 1 << 3,    // XDF_IGNORE_WHITESPACE_AT_EOL
+  'cr-at-eol': 1 << 4, // XDF_IGNORE_CR_AT_EOL
+};
 
 const encoder = new TextEncoder();
 // A leading UTF-8 byte order mark is part of the merged text.
@@ -43,6 +50,27 @@ function lookup(table, value, fallback, what) {
   throw new TypeError(`Unknown ${what}: ${String(value)} (expected one of ${Object.keys(table).join(', ')})`);
 }
 
+function parseWhitespace(value) {
+  if (value === undefined || value === null || value === false) return 0;
+  if (value === true) return WHITESPACE_FLAGS.all;
+  const parts = typeof value === 'string'
+    ? value.split(/[\s,]+/).filter(Boolean)
+    : Array.isArray(value)
+      ? value
+      : null;
+  if (!parts) {
+    throw new TypeError(`Unknown ignoreWhitespace: ${String(value)} (expected boolean, string, or array of ${Object.keys(WHITESPACE_FLAGS).join(', ')})`);
+  }
+  let mask = 0;
+  for (const part of parts) {
+    if (typeof part !== 'string' || !Object.prototype.hasOwnProperty.call(WHITESPACE_FLAGS, part)) {
+      throw new TypeError(`Unknown ignoreWhitespace: ${String(part)} (expected one of ${Object.keys(WHITESPACE_FLAGS).join(', ')})`);
+    }
+    mask |= WHITESPACE_FLAGS[part];
+  }
+  return mask;
+}
+
 /**
  * Three-way merge of text.
  *
@@ -55,6 +83,7 @@ function lookup(table, value, fallback, what) {
  *   favor:     'none' (default) | 'ours' | 'theirs' | 'union'
  *   markerSize: number, default 7
  *   level:     'minimal' | 'eager' | 'zealous' | 'zealous-alnum' (default)
+ *   ignoreWhitespace: false | true | 'none' | 'all' | 'change' | 'at-eol' | 'cr-at-eol' | string[]
  *   labels:    { ours, base, theirs } names used in conflict markers
  * @returns {{ text: string, conflicts: number, clean: boolean }}
  */
@@ -67,6 +96,7 @@ export function mergeDetailed(a, b, base, options = null) {
   const style = lookup(STYLES, options.style, 0, 'style');
   const favor = lookup(FAVORS, options.favor, 0, 'favor');
   const level = lookup(LEVELS, options.level, -1, 'level');
+  const wsFlags = parseWhitespace(options.ignoreWhitespace);
   const markerSize = options.markerSize === undefined ? 0 : Number(options.markerSize) | 0;
   const labels = options.labels || {};
 
@@ -100,6 +130,7 @@ export function mergeDetailed(a, b, base, options = null) {
       theirs.ptr, theirs.length,
       algorithm, style, favor, markerSize, level,
       allocLabel(labels.base), allocLabel(labels.ours), allocLabel(labels.theirs),
+      wsFlags,
     );
 
     const view = new DataView(memory.buffer);

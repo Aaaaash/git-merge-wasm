@@ -75,12 +75,14 @@ Browser ESM example (served over HTTP(S), or open `demo.html` directly):
 | `markerSize` | positive integer (default `7`; non-positive falls back to `7`) | `--marker-size=` |
 | `labels` | `{ ours?: string, base?: string, theirs?: string }` | `-L ours -L base -L theirs` |
 | `level` | `'minimal'` \| `'eager'` \| `'zealous'` \| `'zealous-alnum'` (default) | internal `xmp.level` |
+| `ignoreWhitespace` | `false` (default) \| `true` \| `'none'` \| `'all'` \| `'change'` \| `'at-eol'` \| `'cr-at-eol'` (or comma-separated / array) | `git merge -Xignore-all-space` / `-Xignore-space-change` / `-Xignore-space-at-eol` / `-Xignore-cr-at-eol` |
 
 ### CLI
 
 ```bash
 npx git-merge-wasm [--algorithm=...] [--style=...] [--favor=...] [--level=...] \
-                   [--marker-size=N] [--label-ours=...] [--label-base=...] [--label-theirs=...] \
+                   [--ignore-whitespace=...] [--marker-size=N] \
+                   [--label-ours=...] [--label-base=...] [--label-theirs=...] \
                    [--] <ours> <theirs> <base>
 ```
 
@@ -99,9 +101,9 @@ npx git-merge-wasm --style=diff3 a.txt b.txt base.txt
 
 - **34 handcrafted test cases** (non-overlapping edits, conflicts, true adjacent edits, cascading overlaps, removed tail conflicts, empty files, missing trailing newlines, CRLF/mixed EOLs, UTF-8/CJK/emoji, repeated lines, `zdiff3` common head/tail, stacked conflicts, structured C code `myers` vs `histogram`/`patience`, etc.) × **12 option combinations** = 408 checks
 - **200 randomly generated three-way inputs** (160 small fuzz + 40 large 60–200 line code-structured block-edit/move fuzz) × **5 algorithm/option runs** = 1,000 checks
-- **26 unit, algorithm & CLI tests** covering Git upstream `t6403-merge-file.sh` and `t6427-diff3-conflict-markers.sh` merge scenarios (golden assertions independent of local Git), real 20,000-line three-way merges with Wasm memory stability checks, >127 conflict counting and CLI exit-code capping, NUL-byte preservation, input validation, error handling, UTF-8 BOM preservation, `level` refinement modes, `markerSize` edge cases, zero-import raw Wasm instantiation, and CLI behavior
+- **27 unit, algorithm & CLI tests** covering Git upstream `t6403-merge-file.sh` and `t6427-diff3-conflict-markers.sh` merge scenarios (golden assertions independent of local Git), `ignoreWhitespace` parity with `git merge -Xignore-*`, real 20,000-line three-way merges with Wasm memory stability checks, >127 conflict counting and CLI exit-code capping, NUL-byte preservation, input validation, error handling, UTF-8 BOM preservation, `level` refinement modes, `markerSize` edge cases, zero-import raw Wasm instantiation, and CLI behavior
 
-Result: **1,408 differential checks + 26 unit/algorithm/CLI tests passed, 0 differences**.
+Result: **1,408 differential checks + 27 unit/algorithm/CLI tests passed, 0 differences**.
 
 Performance (Apple Silicon, Node.js 24): ~**1.5 ms** for a three-way merge of 20,000 lines.
 

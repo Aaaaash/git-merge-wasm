@@ -2,7 +2,8 @@
 const $ = (id) => document.getElementById(id);
 const els = {
   a: $('a'), b: $('b'), base: $('base'), out: $('out'), status: $('status'), meta: $('meta'),
-  algorithm: $('algorithm'), style: $('style'), favor: $('favor'), markerSize: $('markerSize'),
+  algorithm: $('algorithm'), style: $('style'), favor: $('favor'),
+  ignoreWhitespace: $('ignoreWhitespace'), markerSize: $('markerSize'),
 };
 
 const PRESETS = {
@@ -73,6 +74,7 @@ function run() {
     algorithm: els.algorithm.value,
     style: els.style.value,
     favor: els.favor.value,
+    ignoreWhitespace: els.ignoreWhitespace.value,
     markerSize: Number(els.markerSize.value) || 7,
     labels: { ours: 'a', base: 'base', theirs: 'b' },
   };
@@ -81,7 +83,8 @@ function run() {
     renderOutput(r.text, opts);
     els.status.className = 'pill ' + (r.conflicts ? 'conflict' : 'ok');
     els.status.textContent = r.conflicts ? `⚠ ${r.conflicts} conflict${r.conflicts === 1 ? '' : 's'}` : '✓ Clean merge';
-    els.meta.textContent = `${r.text.length} characters · algorithm=${opts.algorithm} · style=${opts.style} · favor=${opts.favor}`;
+    const ws = opts.ignoreWhitespace !== 'none' ? ` · ws=${opts.ignoreWhitespace}` : '';
+    els.meta.textContent = `${r.text.length} characters · algorithm=${opts.algorithm} · style=${opts.style} · favor=${opts.favor}${ws}`;
   } catch (err) {
     els.out.textContent = String(err && err.stack || err);
     els.status.className = 'pill error';
@@ -92,7 +95,7 @@ function run() {
 
 let timer = 0;
 const schedule = () => { clearTimeout(timer); timer = setTimeout(run, 80); };
-for (const el of [els.a, els.b, els.base, els.algorithm, els.style, els.favor, els.markerSize]) {
+for (const el of [els.a, els.b, els.base, els.algorithm, els.style, els.favor, els.ignoreWhitespace, els.markerSize]) {
   el.addEventListener('input', schedule);
   el.addEventListener('change', schedule);
 }

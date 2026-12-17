@@ -14,6 +14,7 @@ Options:
   --style=merge|diff3|zdiff3                     Conflict style (default merge)
   --favor=none|ours|theirs|union                 Resolution strategy (default none)
   --level=minimal|eager|zealous|zealous-alnum    Refinement level (default zealous-alnum)
+  --ignore-whitespace=MODE[,MODE...]             Ignore whitespace: none|all|change|at-eol|cr-at-eol
   --marker-size=N                                Marker width (default 7)
   --label-ours=NAME                              Current version label (default ours)
   --label-theirs=NAME                            Other version label (default theirs)
@@ -41,6 +42,7 @@ function main(args) {
     else if (arg.startsWith('--style=')) options.style = arg.slice(8);
     else if (arg.startsWith('--favor=')) options.favor = arg.slice(8);
     else if (arg.startsWith('--level=')) options.level = arg.slice(8);
+    else if (arg.startsWith('--ignore-whitespace=')) options.ignoreWhitespace = arg.slice(20);
     else if (arg.startsWith('--marker-size=')) options.markerSize = Number(arg.slice(14));
     else if (arg.startsWith('--label-ours=')) options.labels.ours = arg.slice(13);
     else if (arg.startsWith('--label-base=')) options.labels.base = arg.slice(13);

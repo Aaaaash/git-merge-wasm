@@ -12,6 +12,9 @@ export type MergeFavor = 'none' | 'ours' | 'theirs' | 'union' | 0 | 1 | 2 | 3;
 /** Conflict refinement level. Codes 0 through 3 follow the names in order, and -1 selects the default. */
 export type MergeLevel = 'minimal' | 'eager' | 'zealous' | 'zealous-alnum' | -1 | 0 | 1 | 2 | 3;
 
+/** Whitespace comparison mode when diffing each side against the base. */
+export type MergeIgnoreWhitespace = 'none' | 'all' | 'change' | 'at-eol' | 'cr-at-eol';
+
 /** Names shown next to conflict markers. Empty labels use the default names. */
 export interface MergeLabels {
   /** Current side, defaulting to "ours". */
@@ -34,6 +37,11 @@ export interface MergeOptions {
   markerSize?: number;
   /** How aggressively xdiff refines conflicts. Defaults to "zealous-alnum". */
   level?: MergeLevel | null;
+  /**
+   * Ignore whitespace differences when computing diffs (like Git's -Xignore-* merge options).
+   * Accepts a mode name, comma-separated names, an array of mode names, or true (same as "all").
+   */
+  ignoreWhitespace?: boolean | MergeIgnoreWhitespace | readonly MergeIgnoreWhitespace[] | (string & {}) | null;
   /** Custom names for the conflict markers. */
   labels?: MergeLabels | null;
 }
