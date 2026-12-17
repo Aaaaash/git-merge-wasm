@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        node: [18, 20, 22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Check bash build script syntax
+        run: bash -n build.sh
+      - name: Check bundle freshness
+        run: |
+          npm run build:bundle
+          git diff --exit-code git-merge.mjs demo.html
+      - name: Run test suite
+        run: npm test
+      - name: Verify npm package contents
+        run: npm pack --dry-run
+
+  build-wasm:
+    name: Rebuild Wasm from source (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Cache wasi-sdk
+        uses: actions/cache@v4
+        with:
+          path: vendor/wasi-sdk-35.0-x86_64-linux
+          key: wasi-sdk-35.0-x86_64-linux
+      - name: Compile Wasm and bundle
+        run: npm run build
+      - name: Run test suite against freshly built Wasm
+        run: npm test

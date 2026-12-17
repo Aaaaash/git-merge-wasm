@@ -1,0 +1,60 @@
+{
+  "name": "git-merge-wasm",
+  "version": "0.1.0",
+  "description": "Git's three-way merge algorithm (xdiff xdl_merge) compiled to WebAssembly — zero-dependency merge(a, b, base) for browsers and Node.js",
+  "author": "Aaaaash <binshao54@gmail.com>",
+  "license": "LGPL-2.1-or-later",
+  "keywords": [
+    "git",
+    "merge",
+    "three-way-merge",
+    "merge-file",
+    "diff3",
+    "xdiff",
+    "wasm",
+    "webassembly"
+  ],
+  "homepage": "https://github.com/Aaaaash/git-merge-wasm#readme",
+  "bugs": {
+    "url": "https://github.com/Aaaaash/git-merge-wasm/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Aaaaash/git-merge-wasm.git"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "main": "./git-merge.mjs",
+  "types": "./git-merge.d.ts",
+  "exports": {
+    ".": {
+      "types": "./git-merge.d.ts",
+      "import": "./git-merge.mjs",
+      "default": "./git-merge.mjs"
+    },
+    "./wasm": "./git-merge.wasm",
+    "./git-merge.wasm": "./git-merge.wasm"
+  },
+  "files": [
+    "git-merge.mjs",
+    "git-merge.d.ts",
+    "git-merge.wasm",
+    "cli.mjs",
+    "LICENSE",
+    "THIRD_PARTY_LICENSES.md",
+    "README.md"
+  ],
+  "bin": {
+    "git-merge-wasm": "./cli.mjs"
+  },
+  "scripts": {
+    "build:wasm": "bash build.sh",
+    "build:bundle": "node build.mjs",
+    "build": "npm run build:wasm && npm run build:bundle",
+    "test": "node test.mjs",
+    "prepublishOnly": "npm run build:bundle && npm test"
+  }
+}

@@ -1,0 +1,15 @@
+# Dependencies & tooling
+node_modules/
+vendor/wasi-sdk-*
+vendor/wasi-sdk.tar.gz
+
+# Packaging & logs
+*.tgz
+npm-debug.log*
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/
