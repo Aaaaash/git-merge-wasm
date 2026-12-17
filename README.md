@@ -95,13 +95,13 @@ npx git-merge-wasm --style=diff3 a.txt b.txt base.txt
 
 ## Verification
 
-`npm test` runs differential tests against system `git merge-file` (requiring Git `>= 2.35` for `--zdiff3`), comparing stdout byte-for-byte and exit codes, plus JS API, raw Wasm, and CLI tests:
+`npm test` runs differential tests against system `git merge-file` (requiring Git `>= 2.35` for `--zdiff3`), comparing stdout byte-for-byte and exit codes, plus independent Git-upstream algorithm golden tests, JS API, raw Wasm, and CLI tests:
 
-- **27 handcrafted test cases** (non-overlapping edits, conflicts, adjacent edits, empty files, missing trailing newlines, CRLF, UTF-8/CJK/emoji, repeated lines, `zdiff3` common tails, stacked conflicts, etc.) × **12 option combinations** = 324 checks
-- **160 randomly generated three-way inputs** × **5 algorithm/option runs** = 800 checks
-- **14 unit & integration tests** covering input validation, error handling, UTF-8 BOM preservation, `level` refinement modes, `markerSize` edge cases, repeated-call stability, zero-import raw Wasm instantiation, and CLI behavior
+- **34 handcrafted test cases** (non-overlapping edits, conflicts, true adjacent edits, cascading overlaps, removed tail conflicts, empty files, missing trailing newlines, CRLF/mixed EOLs, UTF-8/CJK/emoji, repeated lines, `zdiff3` common head/tail, stacked conflicts, structured C code `myers` vs `histogram`/`patience`, etc.) × **12 option combinations** = 408 checks
+- **200 randomly generated three-way inputs** (160 small fuzz + 40 large 60–200 line code-structured block-edit/move fuzz) × **5 algorithm/option runs** = 1,000 checks
+- **26 unit, algorithm & CLI tests** covering Git upstream `t6403-merge-file.sh` and `t6427-diff3-conflict-markers.sh` merge scenarios (golden assertions independent of local Git), real 20,000-line three-way merges with Wasm memory stability checks, >127 conflict counting and CLI exit-code capping, NUL-byte preservation, input validation, error handling, UTF-8 BOM preservation, `level` refinement modes, `markerSize` edge cases, zero-import raw Wasm instantiation, and CLI behavior
 
-Result: **1,124 differential checks + 14 unit/CLI tests passed, 0 differences** (verified against Git 2.55.0).
+Result: **1,408 differential checks + 26 unit/algorithm/CLI tests passed, 0 differences**.
 
 Performance (Apple Silicon, Node.js 24): ~**1.5 ms** for a three-way merge of 20,000 lines.
 

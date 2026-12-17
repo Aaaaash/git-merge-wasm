@@ -99,11 +99,36 @@ const cases = [
   ['latin1-ish accented', 'café\nnaïve\n', 'café\nnaïve!\n', 'café\nnaive\n'],
   ['many lines clean', 'L1\nL2\nL3\nL4\nL5\nL6\nL7\nL8\n', 'L1\nL2x\nL3\nL4\nL5\nL6\nL7\nL8\n', 'L1\nL2\nL3\nL4\nL5\nL6\nL7\nL8\n'],
   ['repeated lines conflict', 'a\na\na\n', 'a\nb\na\n', 'a\na\na\n'],
-  ['zdiff3 common tail inside conflict',
-    'line1\nstart\nA\ncommon-end\nline3\n',
-    'line1\nstart\nB\ncommon-end\nline3\n',
-    'line1\nstart\nbase\ncommon-end\nline3\n'],
+  ['zdiff3 common head and tail inside conflict',
+    'line1\nshared-head\nA\nshared-tail\nline3\n',
+    'line1\nshared-head\nB\nshared-tail\nline3\n',
+    'line1\nbase\nline3\n'],
   ['stacked conflict blocks', 'a\n1\nb\n2\nc\n', 'a\nX\nb\nY\nc\n', 'a\nbase1\nb\nbase2\nc\n'],
+  ['true adjacent line edits', '1\nA\n3\n4\n', '1\n2\nB\n4\n', '1\n2\n3\n4\n'],
+  ['cascading overlapping hunks',
+    'A\nB\nC\n4\nE\nF\nG\n8\n',
+    '1\nX\nY\nZ\nW\n6\n7\n8\n',
+    '1\n2\n3\n4\n5\n6\n7\n8\n'],
+  ['removed tail conflict', '1\n2\n3\n', '1\n2\n3\n4\n5X\n6\n', '1\n2\n3\n4\n5\n6\n'],
+  ['eof no-lf conflict', 'row1\nrow2\nrow3a', 'row1\nrow2\nrow3b', 'row1\nrow2\nrow3'],
+  ['crlf no-lf eof conflict', '1\r\n2\r\n4', '1\r\n2\r\n5', '1\r\n2\r\n3'],
+  ['mixed crlf ours and lf theirs', '1\r\nA\r\n3\r\n', '1\nB\n3\n', '1\r\n2\r\n3\r\n'],
+  ['myers vs histogram structured code',
+    [
+      'int beta(int n)', '{', '\twhile (n < 20)', '\t{', '\t\tn += 1;', '\t}', '\treturn n;', '}',
+      '',
+      'int gamma(int a, int b, int c)', '{', '\tif (c == 0)', '\t{', '\t\treturn a;', '\t}', '\treturn b;', '}', '',
+    ].join('\n'),
+    [
+      'int alpha(int a, int b)', '{', '\tif (a == 0)', '\t{', '\t\treturn b;', '\t}', '\treturn a;', '}',
+      '',
+      'int beta(int n)', '{', '\twhile (n > 25)', '\t{', '\t\tn -= 1;', '\t}', '\treturn n;', '}', '',
+    ].join('\n'),
+    [
+      'int alpha(int a, int b)', '{', '\tif (a == 0)', '\t{', '\t\treturn b;', '\t}', '\treturn a;', '}',
+      '',
+      'int beta(int n)', '{', '\twhile (n < 20)', '\t{', '\t\tn += 1;', '\t}', '\treturn n;', '}', '',
+    ].join('\n')],
 ];
 
 const OPTION_SETS = [
@@ -173,6 +198,50 @@ for (let i = 0; i < 160; i++) {
   }
 }
 
+// Larger code-like fuzz with multi-line block edits, moves and repeated syntax tokens
+const codeAlphabet = [
+  'function run(x) {', '\tif (x > 0) {', '\t\treturn x;', '\t}', '\tfor (let i = 0; i < n; i++) {',
+  '\t\tsum += i;', '\t}', '}', '', '  ', 'const v = 1;', 'const v = 2;', 'break;', 'continue;', '// note',
+];
+function editBlock(text, pool) {
+  let lines = text.length ? text.replace(/\n$/, '').split('\n') : [];
+  const ops = 3 + Math.floor(rnd() * 8);
+  for (let k = 0; k < ops; k++) {
+    const op = pick(['replace', 'insertBlock', 'deleteBlock', 'moveBlock', 'replace']);
+    if (lines.length === 0) { lines.push(pick(pool)); continue; }
+    const i = Math.floor(rnd() * lines.length);
+    const span = 1 + Math.floor(rnd() * Math.min(6, lines.length - i));
+    if (op === 'insertBlock') {
+      const added = Array.from({ length: 1 + Math.floor(rnd() * 5) }, () => pick(pool));
+      lines.splice(i, 0, ...added);
+    } else if (op === 'deleteBlock') {
+      lines.splice(i, span);
+    } else if (op === 'moveBlock' && lines.length > span) {
+      const moved = lines.splice(i, span);
+      const dst = Math.floor(rnd() * (lines.length + 1));
+      lines.splice(dst, 0, ...moved);
+    } else {
+      lines[i] = pick(pool);
+    }
+  }
+  return lines.join('\n') + (rnd() < 0.9 ? '\n' : '');
+}
+
+for (let i = 0; i < 40; i++) {
+  const n = 60 + Math.floor(rnd() * 140);
+  const base = randomText(n, codeAlphabet, { newline: rnd() < 0.9 });
+  const ours = editBlock(base, codeAlphabet);
+  const theirs = editBlock(base, codeAlphabet);
+  const style = pick(['merge', 'diff3', 'zdiff3']);
+  const favor = pick(['none', 'none', 'none', 'ours', 'theirs', 'union']);
+  const opts = { style, favor };
+  check(`large-fuzz#${i}`, ours, theirs, base, opts);
+  fuzzCount++;
+  for (const algorithm of ['myers', 'minimal', 'patience', 'histogram']) {
+    check(`large-fuzz#${i}/${algorithm}`, ours, theirs, base, { ...opts, algorithm });
+  }
+}
+
 console.log(`handcrafted+option combos & fuzz: ${pass} passed, ${fail} failed (${fuzzCount} random inputs)`);
 if (fail) {
   for (const f of failures.slice(0, 5)) {
@@ -182,7 +251,7 @@ if (fail) {
   }
   process.exit(1);
 }
-assert.equal(pass, 1124);
+assert.equal(pass, cases.length * OPTION_SETS.length + fuzzCount * 5);
 
 // ---------- API and raw WebAssembly ----------
 const conflict = ['left\n', 'right\n', 'original\n'];
@@ -257,13 +326,407 @@ test('marker width applies to all diff3 markers and defaults to seven for nonpos
   }
 });
 
-test('repeated calls remain stable across memory growth and option changes', () => {
-  const large = 'a long line of text\n'.repeat(20000);
-  assert.equal(merge(large, '', ''), large);
+test('repeated calls and large real three-way merges remain stable without leaking Wasm memory', async () => {
+  // Real 20,000-line three-way merge where both sides modify scattered lines (exercises xdl_do_merge)
+  const baseLines = Array.from({ length: 20000 }, (_, i) => `record-${i}: payload line`);
+  const oursLines = [...baseLines];
+  const theirsLines = [...baseLines];
+  for (let i = 100; i < 20000; i += 500) oursLines[i] = `record-${i}: updated by ours`;
+  for (let i = 350; i < 20000; i += 500) theirsLines[i] = `record-${i}: updated by theirs`;
+  const baseLarge = baseLines.join('\n') + '\n';
+  const oursLarge = oursLines.join('\n') + '\n';
+  const theirsLarge = theirsLines.join('\n') + '\n';
+
+  const cleanLarge = mergeDetailed(oursLarge, theirsLarge, baseLarge);
+  assert.equal(cleanLarge.clean, true);
+  assert.equal(cleanLarge.conflicts, 0);
+  assert.ok(cleanLarge.text.includes('record-100: updated by ours\n'));
+  assert.ok(cleanLarge.text.includes('record-350: updated by theirs\n'));
+
+  // Repeat large merges and verify linear memory stabilizes rather than growing unboundedly
+  const wasmBytes = readFileSync(new URL('./git-merge.wasm', import.meta.url));
+  const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+  const exp = instance.exports;
+  exp._initialize?.();
+  const enc = new TextEncoder();
+  const baseBuf = enc.encode(baseLarge);
+  const oursBuf = enc.encode(oursLarge);
+  const theirsBuf = enc.encode(theirsLarge);
+  function runRawMerge() {
+    const p0 = exp.gm_alloc(baseBuf.length);
+    const p1 = exp.gm_alloc(oursBuf.length);
+    const p2 = exp.gm_alloc(theirsBuf.length);
+    const mem = new Uint8Array(exp.memory.buffer);
+    mem.set(baseBuf, p0);
+    mem.set(oursBuf, p1);
+    mem.set(theirsBuf, p2);
+    const res = exp.gm_merge(p0, baseBuf.length, p1, oursBuf.length, p2, theirsBuf.length, 0, 0, 0, 0, -1, 0, 0, 0);
+    const status = new DataView(exp.memory.buffer).getInt32(res + 12, true);
+    exp.gm_free_result(res);
+    exp.gm_free(p0);
+    exp.gm_free(p1);
+    exp.gm_free(p2);
+    assert.equal(status, 0);
+  }
+  runRawMerge();
+  const afterWarmup = exp.memory.buffer.byteLength;
+  for (let i = 0; i < 15; i++) runRawMerge();
+  assert.equal(exp.memory.buffer.byteLength, afterWarmup);
+
   for (let i = 0; i < 500; i++) {
     assert.equal(merge(...conflict, { favor: 'ours' }), conflict[0]);
     assert.equal(merge(...conflict), expected);
   }
+});
+
+// ---------- Git upstream merge algorithm scenarios (t6403 & t6427 equivalents) ----------
+const docBase = [
+  'alpha line one,',
+  'alpha line two.',
+  'middle clause one,',
+  'middle clause two;',
+  'middle clause three,',
+  'middle clause four,',
+  'closing line seven.',
+  '',
+].join('\n');
+
+const docAppended = docBase + [
+  'appendix line eight,',
+  'appendix line nine:',
+  'appendix line ten.',
+  '',
+].join('\n');
+
+const docJoinedTop = [
+  'alpha line one, alpha line two.',
+  'middle clause one,',
+  'middle clause two;',
+  'middle clause three,',
+  'middle clause four,',
+  'closing line seven.',
+  '',
+].join('\n');
+
+const docCapsTop = [
+  'ALPHA line one,',
+  'alpha line two.',
+  'middle clause one,',
+  'middle clause two;',
+  'middle clause three,',
+  'middle clause four,',
+  'closing line seven.',
+  '',
+].join('\n');
+
+const docJoinedNoLf = docJoinedTop.slice(0, -1);
+
+test('t6403: no-change and non-overlapping merges succeed cleanly', () => {
+  assert.deepEqual(mergeDetailed(docBase, docBase, docBase), {
+    text: docBase, conflicts: 0, clean: true,
+  });
+  const combined = mergeDetailed(docAppended, docJoinedTop, docBase);
+  assert.equal(combined.clean, true);
+  assert.equal(combined.conflicts, 0);
+  assert.equal(combined.text, [
+    'alpha line one, alpha line two.',
+    'middle clause one,',
+    'middle clause two;',
+    'middle clause three,',
+    'middle clause four,',
+    'closing line seven.',
+    'appendix line eight,',
+    'appendix line nine:',
+    'appendix line ten.',
+    '',
+  ].join('\n'));
+});
+
+test('t6403: missing LF at EOF away from edits is preserved, while EOF collision conflicts', () => {
+  // Missing LF at EOF away from the top-of-file change merges cleanly and does not add LF.
+  const away = mergeDetailed(docJoinedNoLf, docCapsTop, docJoinedTop);
+  assert.equal(away.clean, true);
+  assert.equal(away.text, docCapsTop.slice(0, -1));
+  assert.equal(away.text.endsWith('\n'), false);
+
+  // Removing trailing LF on the last line while the other side appends after it conflicts in Git.
+  const eofCollide = mergeDetailed(docAppended, docJoinedNoLf, docBase);
+  assert.equal(eofCollide.clean, false);
+  assert.equal(eofCollide.conflicts, 1);
+});
+
+test('t6403: favor ours, theirs and union resolve conflicts while preserving clean edits', () => {
+  const mergedClean = merge(docAppended, docJoinedTop, docBase);
+  const conflicted = mergeDetailed(mergedClean, docCapsTop, docBase, {
+    labels: { ours: 'merged.txt', theirs: 'caps.txt' },
+  });
+  assert.equal(conflicted.conflicts, 1);
+  assert.equal(conflicted.text, [
+    '<<<<<<< merged.txt',
+    'alpha line one, alpha line two.',
+    '=======',
+    'ALPHA line one,',
+    'alpha line two.',
+    '>>>>>>> caps.txt',
+    'middle clause one,',
+    'middle clause two;',
+    'middle clause three,',
+    'middle clause four,',
+    'closing line seven.',
+    'appendix line eight,',
+    'appendix line nine:',
+    'appendix line ten.',
+    '',
+  ].join('\n'));
+
+  // Partial labels keep the default label for omitted sides.
+  const partial = merge(mergedClean, docCapsTop, docBase, { labels: { ours: '1', base: '2' } });
+  assert.ok(partial.startsWith('<<<<<<< 1\n'));
+  assert.ok(partial.includes('\n>>>>>>> theirs\n'));
+
+  const oursRes = mergeDetailed(mergedClean, docCapsTop, docBase, { favor: 'ours' });
+  assert.equal(oursRes.clean, true);
+  assert.equal(oursRes.text, mergedClean);
+
+  const theirsRes = mergeDetailed(mergedClean, docCapsTop, docBase, { favor: 'theirs' });
+  assert.equal(theirsRes.clean, true);
+  assert.equal(theirsRes.text, docCapsTop + 'appendix line eight,\nappendix line nine:\nappendix line ten.\n');
+
+  const unionRes = mergeDetailed(mergedClean, docCapsTop, docBase, { favor: 'union' });
+  assert.equal(unionRes.clean, true);
+  assert.equal(unionRes.text, [
+    'alpha line one, alpha line two.',
+    'ALPHA line one,',
+    'alpha line two.',
+    'middle clause one,',
+    'middle clause two;',
+    'middle clause three,',
+    'middle clause four,',
+    'closing line seven.',
+    'appendix line eight,',
+    'appendix line nine:',
+    'appendix line ten.',
+    '',
+  ].join('\n'));
+});
+
+test('t6403: conflict in removed tail leaves empty ours section against modified tail', () => {
+  const editedTail = docAppended.replace('line nine:', 'LINE NINE:');
+  const r = mergeDetailed(docBase, editedTail, docAppended, {
+    labels: { ours: 'base.txt', theirs: 'edited.txt' },
+  });
+  assert.equal(r.conflicts, 1);
+  assert.equal(r.text, docBase + [
+    '<<<<<<< base.txt',
+    '=======',
+    'appendix line eight,',
+    'appendix LINE NINE:',
+    'appendix line ten.',
+    '>>>>>>> edited.txt',
+    '',
+  ].join('\n'));
+});
+
+test('t6403: MERGE_ZEALOUS collapses <=3 unchanged lines between conflicts and ZEALOUS_ALNUM collapses blank gaps', () => {
+  // 1 unchanged line between two conflicts -> simplified into 1 conflict hunk
+  const editedTail = docAppended.replace('line nine:', 'LINE NINE:');
+  const sideA = editedTail.replace('alpha line two.', 'alpha line two;').replace('middle clause two;', 'middle clause two.');
+  const sideB = editedTail.replace('alpha line two.', 'alpha line two,').replace('middle clause two;', 'middle clause two,');
+  const simplified = mergeDetailed(sideA, sideB, editedTail);
+  assert.equal(simplified.conflicts, 1);
+
+  // Explicit 3-line vs 4-line alphanumeric gap threshold in xdl_simplify_non_conflicts
+  const gap3 = ['c1\n', 'g1\n', 'g2\n', 'g3\n', 'c2\n'].join('');
+  const gap3A = ['a1\n', 'g1\n', 'g2\n', 'g3\n', 'a2\n'].join('');
+  const gap3B = ['b1\n', 'g1\n', 'g2\n', 'g3\n', 'b2\n'].join('');
+  assert.equal(mergeDetailed(gap3A, gap3B, gap3).conflicts, 1);
+
+  const gap4 = ['c1\n', 'g1\n', 'g2\n', 'g3\n', 'g4\n', 'c2\n'].join('');
+  const gap4A = ['a1\n', 'g1\n', 'g2\n', 'g3\n', 'g4\n', 'a2\n'].join('');
+  const gap4B = ['b1\n', 'g1\n', 'g2\n', 'g3\n', 'g4\n', 'b2\n'].join('');
+  assert.equal(mergeDetailed(gap4A, gap4B, gap4).conflicts, 2);
+
+  // 4 blank lines between conflicts: zealous splits into 2, zealous-alnum (default) collapses into 1
+  const blankGapA = sideA.replace('alpha line two;', 'alpha line two;\n\n\n\n').replace('middle clause one,', 'middle clause one;');
+  const blankGapB = sideB.replace('alpha line two,', 'alpha line two,\n\n\n\n').replace('middle clause one,', 'middle clause one --');
+  assert.equal(mergeDetailed(blankGapA, blankGapB, editedTail).conflicts, 1);
+  assert.equal(mergeDetailed(blankGapA, blankGapB, editedTail, { level: 'zealous' }).conflicts, 2);
+
+  // diff3 keeps the full ancestor preimage without zealous splitting and honors custom markerSize
+  const d3 = mergeDetailed(blankGapA, blankGapB, editedTail, {
+    style: 'diff3', markerSize: 10,
+    labels: { ours: 'left.txt', base: 'orig.txt', theirs: 'right.txt' },
+  });
+  assert.equal(d3.conflicts, 1);
+  assert.ok(d3.text.includes('<<<<<<<<<< left.txt\n'));
+  assert.ok(d3.text.includes('|||||||||| orig.txt\nalpha line two.\nmiddle clause one,\nmiddle clause two;\n'));
+  assert.ok(d3.text.includes('==========\n'));
+  assert.ok(d3.text.includes('>>>>>>>>>> right.txt\n'));
+});
+
+test('t6403: conflict at EOF without LF resolves accurately with ours, theirs and union', () => {
+  const baseNoLf = 'row1\nrow2\nrow3';
+  const oursNoLf = 'row1\nrow2\nrow3a';
+  const theirsNoLf = 'row1\nrow2\nrow3b';
+  assert.deepEqual(mergeDetailed(oursNoLf, theirsNoLf, baseNoLf, { favor: 'ours' }), {
+    text: 'row1\nrow2\nrow3a', conflicts: 0, clean: true,
+  });
+  assert.deepEqual(mergeDetailed(oursNoLf, theirsNoLf, baseNoLf, { favor: 'theirs' }), {
+    text: 'row1\nrow2\nrow3b', conflicts: 0, clean: true,
+  });
+  // union inserts LF between ours and theirs while preserving missing LF at EOF
+  assert.deepEqual(mergeDetailed(oursNoLf, theirsNoLf, baseNoLf, { favor: 'union' }), {
+    text: 'row1\nrow2\nrow3a\nrow3b', conflicts: 0, clean: true,
+  });
+});
+
+test('t6403: conflict markers inherit existing CRLF vs LF line endings', () => {
+  const crlfRes = mergeDetailed('1\r\n2\r\n4', '1\r\n2\r\n5', '1\r\n2\r\n3');
+  assert.equal(crlfRes.conflicts, 1);
+  assert.equal(crlfRes.text, '1\r\n2\r\n<<<<<<< ours\r\n4\r\n=======\r\n5\r\n>>>>>>> theirs\r\n');
+
+  const lfRes = mergeDetailed('1\n2\n4', '1\n2\n5', '1\n2\n3');
+  assert.equal(lfRes.conflicts, 1);
+  assert.equal(lfRes.text.includes('\r'), false);
+
+  // Mixed CRLF (ours) and LF (theirs) falls back to LF conflict markers
+  const mixedRes = mergeDetailed('1\r\nA\r\n3\r\n', '1\nB\n3\n', '1\r\n2\r\n3\r\n');
+  assert.equal(mixedRes.conflicts, 1);
+  assert.ok(mixedRes.text.includes('<<<<<<< ours\n'));
+  assert.ok(!mixedRes.text.includes('<<<<<<< ours\r\n'));
+});
+
+test('t6403: myers creates spurious conflicts on structured code while histogram and patience merge cleanly', () => {
+  const baseC = [
+    'int alpha(int a, int b)', '{', '\tif (a == 0)', '\t{', '\t\treturn b;', '\t}', '\treturn a;', '}',
+    '',
+    'int beta(int n)', '{', '\twhile (n < 20)', '\t{', '\t\tn += 1;', '\t}', '\treturn n;', '}', '',
+  ].join('\n');
+  const oursC = [
+    'int beta(int n)', '{', '\twhile (n < 20)', '\t{', '\t\tn += 1;', '\t}', '\treturn n;', '}',
+    '',
+    'int gamma(int a, int b, int c)', '{', '\tif (c == 0)', '\t{', '\t\treturn a;', '\t}', '\treturn b;', '}', '',
+  ].join('\n');
+  const theirsC = [
+    'int alpha(int a, int b)', '{', '\tif (a == 0)', '\t{', '\t\treturn b;', '\t}', '\treturn a;', '}',
+    '',
+    'int beta(int n)', '{', '\twhile (n > 25)', '\t{', '\t\tn -= 1;', '\t}', '\treturn n;', '}', '',
+  ].join('\n');
+  const expectedClean = [
+    'int beta(int n)', '{', '\twhile (n > 25)', '\t{', '\t\tn -= 1;', '\t}', '\treturn n;', '}',
+    '',
+    'int gamma(int a, int b, int c)', '{', '\tif (c == 0)', '\t{', '\t\treturn a;', '\t}', '\treturn b;', '}', '',
+  ].join('\n');
+
+  const myersRes = mergeDetailed(oursC, theirsC, baseC, { algorithm: 'myers', style: 'diff3' });
+  assert.equal(myersRes.conflicts, 2);
+
+  for (const algorithm of ['histogram', 'patience']) {
+    const cleanRes = mergeDetailed(oursC, theirsC, baseC, { algorithm, style: 'diff3' });
+    assert.deepEqual(cleanRes, { text: expectedClean, conflicts: 0, clean: true });
+  }
+});
+
+test('t6427: zdiff3 basic, middle-common, interesting and evil conflict marker refinement', () => {
+  const lines = (...xs) => xs.join('\n') + '\n';
+  const base9 = lines(1, 2, 3, 4, 5, 6, 7, 8, 9);
+
+  // 1. basic: pulls shared prefix (A) and suffix (E) out of conflict; diff3 keeps them inside
+  const basicOurs = lines(1, 2, 3, 4, 'A', 'B', 'C', 'D', 'E', 7, 8, 9);
+  const basicTheirs = lines(1, 2, 3, 4, 'A', 'X', 'C', 'Y', 'E', 7, 8, 9);
+  assert.deepEqual(mergeDetailed(basicOurs, basicTheirs, base9, { style: 'zdiff3' }), {
+    text: lines(1, 2, 3, 4, 'A', '<<<<<<< ours', 'B', 'C', 'D', '||||||| base', 5, 6, '=======', 'X', 'C', 'Y', '>>>>>>> theirs', 'E', 7, 8, 9),
+    conflicts: 1,
+    clean: false,
+  });
+  const basicDiff3 = merge(basicOurs, basicTheirs, base9, { style: 'diff3' });
+  assert.ok(basicDiff3.includes('<<<<<<< ours\nA\nB\nC\nD\nE\n'));
+
+  // 2. middle-common: zdiff3 skips non-conflict simplification, keeping 2 separate conflicts around 2 unchanged lines
+  const midBase = lines(1, 2, 3, 'AA', 4, 5, 'BB', 6, 7, 8);
+  const midOurs = lines(1, 2, 3, 'CC', 4, 5, 'DD', 6, 7, 8);
+  const midTheirs = lines(1, 2, 3, 'EE', 4, 5, 'FF', 6, 7, 8);
+  assert.deepEqual(mergeDetailed(midOurs, midTheirs, midBase, { style: 'zdiff3' }), {
+    text: lines(
+      1, 2, 3, '<<<<<<< ours', 'CC', '||||||| base', 'AA', '=======', 'EE', '>>>>>>> theirs',
+      4, 5, '<<<<<<< ours', 'DD', '||||||| base', 'BB', '=======', 'FF', '>>>>>>> theirs', 6, 7, 8,
+    ),
+    conflicts: 2,
+    clean: false,
+  });
+  // In default merge style, the 2-line gap (<=3) collapses into 1 conflict hunk
+  assert.equal(mergeDetailed(midOurs, midTheirs, midBase).conflicts, 1);
+
+  // 3. interesting: shared wrapper around base lines kept on one side
+  const intOurs = lines(1, 2, 3, 4, 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 7, 8, 9);
+  const intTheirs = lines(1, 2, 3, 4, 'A', 'B', 'C', 5, 6, 'G', 'H', 'I', 'J', 7, 8, 9);
+  assert.deepEqual(mergeDetailed(intOurs, intTheirs, base9, { style: 'zdiff3' }), {
+    text: lines(1, 2, 3, 4, 'A', 'B', 'C', '<<<<<<< ours', 'D', 'E', 'F', '||||||| base', 5, 6, '=======', 5, 6, '>>>>>>> theirs', 'G', 'H', 'I', 'J', 7, 8, 9),
+    conflicts: 1,
+    clean: false,
+  });
+
+  // 4. evil: repeated trailing B,C only peels off the single shared suffix
+  const evilOurs = lines(1, 2, 3, 4, 'X', 'A', 'B', 'C', 7, 8, 9);
+  const evilTheirs = lines(1, 2, 3, 4, 'Y', 'A', 'B', 'C', 'B', 'C', 7, 8, 9);
+  assert.deepEqual(mergeDetailed(evilOurs, evilTheirs, base9, { style: 'zdiff3' }), {
+    text: lines(1, 2, 3, 4, '<<<<<<< ours', 'X', 'A', '||||||| base', 5, 6, '=======', 'Y', 'A', 'B', 'C', '>>>>>>> theirs', 'B', 'C', 7, 8, 9),
+    conflicts: 1,
+    clean: false,
+  });
+
+  // 5. zdiff3 where peeling shared prefix leaves one side empty
+  const prefixRes = mergeDetailed(lines('head', 'extra'), lines('head'), lines('orig'), { style: 'zdiff3' });
+  assert.deepEqual(prefixRes, {
+    text: lines('head', '<<<<<<< ours', 'extra', '||||||| base', 'orig', '=======', '>>>>>>> theirs'),
+    conflicts: 1,
+    clean: false,
+  });
+});
+
+test('true adjacent edits conflict and cascading overlapping hunks coalesce into one conflict', () => {
+  const adj = mergeDetailed('1\nA\n3\n4\n', '1\n2\nB\n4\n', '1\n2\n3\n4\n');
+  assert.equal(adj.conflicts, 1);
+  assert.equal(adj.text, '1\n<<<<<<< ours\nA\n3\n=======\n2\nB\n>>>>>>> theirs\n4\n');
+
+  const cascade = mergeDetailed(
+    'A\nB\nC\n4\nE\nF\nG\n8\n',
+    '1\nX\nY\nZ\nW\n6\n7\n8\n',
+    '1\n2\n3\n4\n5\n6\n7\n8\n',
+  );
+  assert.equal(cascade.conflicts, 1);
+  assert.equal(cascade.text, [
+    '<<<<<<< ours', 'A', 'B', 'C', '4', 'E', 'F', 'G',
+    '=======', '1', 'X', 'Y', 'Z', 'W', '6', '7',
+    '>>>>>>> theirs', '8', '',
+  ].join('\n'));
+});
+
+test('NUL bytes in text merge cleanly without binary rejection', () => {
+  const r = mergeDetailed('a\0ours\nmid\nc\n', 'a\0base\nmid\nTHEIRS\n', 'a\0base\nmid\nc\n');
+  assert.deepEqual(r, { text: 'a\0ours\nmid\nTHEIRS\n', conflicts: 0, clean: true });
+});
+
+test('more than 127 conflicts reports exact count in API and caps CLI exit code at 127', () => {
+  const n = 135;
+  const spacer = 's1\ns2\ns3\ns4\n';
+  const b = Array.from({ length: n }, (_, i) => `base-${i}\n${spacer}`).join('');
+  const o = Array.from({ length: n }, (_, i) => `ours-${i}\n${spacer}`).join('');
+  const t = Array.from({ length: n }, (_, i) => `theirs-${i}\n${spacer}`).join('');
+  const r = mergeDetailed(o, t, b);
+  assert.equal(r.clean, false);
+  assert.equal(r.conflicts, n);
+
+  writeFileSync(join(dir, 'many-ours'), o);
+  writeFileSync(join(dir, 'many-theirs'), t);
+  writeFileSync(join(dir, 'many-base'), b);
+  const cliRes = spawnSync(process.execPath, [
+    fileURLToPath(new URL('./cli.mjs', import.meta.url)),
+    'many-ours', 'many-theirs', 'many-base',
+  ], { cwd: dir, encoding: 'utf8' });
+  assert.equal(cliRes.status, 127);
+  assert.equal(cliRes.stderr.trim(), `[conflicts: ${n}]`);
+  assert.equal(cliRes.stdout, r.text);
 });
 
 test('the raw Wasm module has zero imports and instantiates independently', async () => {
